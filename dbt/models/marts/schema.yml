@@ -1,0 +1,134 @@
+version: 2
+
+models:
+  - name: dim_zones
+    description: >
+      One row per official TLC taxi zone. Join key for both trips and
+      complaints. Zones 264/265 are unknown/N-A placeholders and are excluded.
+    columns:
+      - name: location_id
+        description: TLC zone id (1-263). Primary key.
+        data_tests: [unique, not_null]
+      - name: borough
+        description: NYC borough the zone belongs to (Manhattan, Queens, Brooklyn, Bronx, Staten Island, EWR).
+      - name: zone
+        description: Human-readable zone name, e.g. "JFK Airport", "Upper East Side North".
+      - name: service_zone
+        description: TLC service zone (Yellow Zone, Boro Zone, Airports, EWR).
+
+  - name: fct_trips
+    description: >
+      Cleaned yellow-taxi trips for January 2024, one row per metered trip.
+      Rows with non-positive totals/distances or implausible durations
+      (<1 min or >6 h) are removed. Zone ids are resolved to names. This is
+      the table to aggregate when a question cannot be answered from
+      daily_zone_metrics.
+    columns:
+      - name: pickup_at
+        description: Trip start (meter on), local NYC time.
+      - name: dropoff_at
+        description: Trip end (meter off), local NYC time.
+      - name: pickup_date
+        description: Calendar date of pickup_at. Grain helper for daily rollups.
+      - name: passenger_count
+        description: Driver-reported passenger count; frequently null or zero, do not treat as reliable.
+      - name: trip_distance
+        description: Trip distance in MILES as reported by the meter.
+      - name: rate_code_id
+        description: "TLC rate code: 1=standard, 2=JFK flat fare, 3=Newark, 4=Nassau/Westchester, 5=negotiated, 6=group ride, 99=unknown."
+      - name: pickup_zone_id
+        description: TLC zone id of pickup. FK to dim_zones.location_id.
+      - name: pickup_zone
+        description: Pickup zone name (denormalized from dim_zones).
+      - name: pickup_borough
+        description: Pickup borough name.
+      - name: dropoff_zone_id
+        description: TLC zone id of dropoff. FK to dim_zones.location_id.
+      - name: dropoff_zone
+        description: Dropoff zone name.
+      - name: dropoff_borough
+        description: Dropoff borough name.
+      - name: payment_type
+        description: "Numeric TLC payment code: 1=credit card, 2=cash, 3=no charge, 4=dispute. Tips are ONLY recorded for credit card payments."
+      - name: payment_method
+        description: payment_type decoded to a label (credit_card, cash, no_charge, dispute, unknown).
+      - name: fare_amount
+        description: Time-and-distance metered fare in USD, before surcharges, tips and tolls.
+      - name: tip_amount
+        description: Tip in USD. Cash tips are NOT included (recorded as 0).
+      - name: tolls_amount
+        description: Total tolls paid in USD.
+      - name: congestion_surcharge
+        description: NY congestion surcharge (typically $2.50 for yellow cabs south of 96th St).
+      - name: airport_fee
+        description: Flat airport pickup fee (JFK/LaGuardia), USD.
+      - name: total_amount
+        description: >
+          Total charged to the passenger in USD including fare, surcharges,
+          tip (card only) and tolls. USE THIS for revenue questions.
+      - name: duration_minutes
+        description: Trip duration in minutes (dropoff_at - pickup_at).
+
+  - name: fct_complaints
+    description: >
+      Passenger complaints (SYNTHETIC demo data) with zone names resolved.
+      One row per complaint. complaint_text is free text and is indexed for
+      hybrid vector+BM25 search in the Spice runtime - prefer the search tool
+      over SQL LIKE for content questions.
+    columns:
+      - name: complaint_id
+        description: Primary key.
+        data_tests: [unique, not_null]
+      - name: created_at
+        description: When the complaint was filed.
+      - name: created_date
+        description: Calendar date of created_at.
+      - name: zone_id
+        description: TLC zone the complaint relates to. FK to dim_zones.location_id.
+      - name: zone
+        description: Zone name (denormalized).
+      - name: borough
+        description: Borough name.
+      - name: channel
+        description: Intake channel (311_call, tlc_portal, app, email).
+      - name: category
+        description: Complaint category (overcharge, driver_conduct, safety, cleanliness, lost_item, payment, accessibility).
+      - name: complaint_text
+        description: Free-text complaint body. Vector + BM25 indexed.
+      - name: status
+        description: Workflow status (open, under_review, resolved, dismissed).
+      - name: refund_amount
+        description: Refund paid out in USD (0 when none).
+
+  - name: daily_zone_metrics
+    description: >
+      Governed daily rollup - one row per (pickup_date, pickup zone) with trip
+      counts, revenue, tips, durations and complaint counts. PREFER THIS TABLE
+      for metric questions; it encodes the official definitions so agents and
+      dashboards agree.
+    columns:
+      - name: pickup_date
+        description: Calendar date (January 2024).
+        data_tests: [not_null]
+      - name: zone_id
+        description: Pickup zone id. FK to dim_zones.location_id.
+      - name: zone
+        description: Pickup zone name.
+      - name: borough
+        description: Pickup borough.
+      - name: trip_count
+        description: Number of cleaned trips picked up in the zone that day.
+      - name: revenue
+        description: Sum of total_amount (the governed "revenue" definition).
+      - name: avg_total_amount
+        description: Mean total_amount per trip.
+      - name: avg_trip_distance
+        description: Mean trip distance in miles.
+      - name: avg_duration_minutes
+        description: Mean trip duration in minutes.
+      - name: tip_rate
+        description: sum(tip_amount) / sum(fare_amount). Card tips only - understates true tipping.
+      - name: complaint_count
+        description: Complaints filed that day attributed to the zone (synthetic).
+      - name: refunds_paid
+        description: Sum of refund_amount for those complaints, USD.

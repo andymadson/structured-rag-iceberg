@@ -1,0 +1,177 @@
+# Open Semantic Interchange (OSI) semantic model for the NYC taxi demo.
+# This mirrors the core MetricFlow definitions in dbt/models/semantic/ in a
+# vendor-neutral format; scripts/build_agents_schema.py ingests it into the
+# AGENTS.OSI_* tables so any SQL-capable agent can read governed definitions.
+semantic_model:
+  name: nyc_taxi
+  description: Governed semantic model for NYC yellow-taxi trips and passenger complaints.
+
+  datasets:
+    - name: trips
+      source: lake.marts.fct_trips
+      primary_key: [pickup_at, pickup_zone_id, dropoff_zone_id, total_amount]
+      description: Cleaned yellow-taxi trips for January 2024, one row per metered trip.
+      ai_context: >
+        Use for trip-level questions. For daily/zone rollups prefer the
+        daily_zone_metrics dataset. total_amount is the governed revenue field.
+      fields:
+        - name: pickup_at
+          label: Pickup time
+          description: Trip start (meter on), local NYC time.
+          dimension:
+            is_time: true
+        - name: pickup_zone_id
+          label: Pickup zone id
+          description: TLC zone id where the trip started. Joins to zones.location_id.
+        - name: dropoff_zone_id
+          label: Dropoff zone id
+          description: TLC zone id where the trip ended. Joins to zones.location_id.
+        - name: pickup_zone
+          label: Pickup zone
+          description: TLC zone name where the trip started.
+        - name: pickup_borough
+          label: Pickup borough
+          description: NYC borough where the trip started.
+        - name: payment_method
+          label: Payment method
+          description: credit_card, cash, no_charge, dispute or unknown. Tips are only recorded for credit_card.
+        - name: total_amount
+          label: Total amount
+          description: Total charged to the passenger in USD including fare, surcharges, tip (card only) and tolls.
+        - name: trip_distance
+          label: Trip distance (miles)
+          description: Meter-reported trip distance in miles.
+
+    - name: complaints
+      source: lake.marts.fct_complaints
+      primary_key: [complaint_id]
+      description: Passenger complaints (synthetic demo data), one row per complaint.
+      ai_context: >
+        complaint_text is indexed for hybrid vector+BM25 search - use the
+        search tool for content questions instead of SQL LIKE.
+      fields:
+        - name: complaint_id
+          label: Complaint id
+          description: Primary key, stable across reruns (fixed generator seed).
+        - name: zone_id
+          label: Zone id
+          description: TLC zone the complaint relates to. Joins to zones.location_id.
+        - name: created_at
+          label: Created at
+          description: When the complaint was filed.
+          dimension:
+            is_time: true
+        - name: category
+          label: Category
+          description: overcharge, driver_conduct, safety, cleanliness, lost_item, payment or accessibility.
+        - name: zone
+          label: Zone
+          description: TLC zone the complaint relates to.
+        - name: refund_amount
+          label: Refund amount
+          description: Refund paid out in USD (0 when none).
+
+    - name: daily_zone_metrics
+      source: lake.marts.daily_zone_metrics
+      primary_key: [pickup_date, zone_id]
+      description: Governed daily rollup per pickup zone - trips, revenue, tips, complaints.
+      ai_context: >
+        PREFERRED source for metric questions. One row per (pickup_date,
+        zone_id). revenue, trip_count and complaint_count here are the
+        governed definitions - do not recompute them from raw tables.
+      fields:
+        - name: pickup_date
+          label: Pickup date
+          description: Calendar date (January 2024).
+          dimension:
+            is_time: true
+        - name: zone_id
+          label: Zone id
+          description: Pickup TLC zone id. Joins to zones.location_id.
+        - name: zone
+          label: Zone
+          description: Pickup zone name.
+        - name: borough
+          label: Borough
+          description: Pickup borough.
+        - name: trip_count
+          label: Trip count
+          description: Cleaned trips picked up in the zone that day.
+        - name: revenue
+          label: Revenue
+          description: Sum of total_amount for those trips (governed definition).
+        - name: complaint_count
+          label: Complaint count
+          description: Complaints attributed to the zone that day.
+
+    - name: zones
+      source: lake.marts.dim_zones
+      primary_key: [location_id]
+      description: Official TLC taxi zones (1-263), the join key for trips and complaints.
+      fields:
+        - name: location_id
+          label: Zone id
+          description: TLC zone id. Primary key.
+        - name: zone
+          label: Zone name
+          description: Human-readable zone name, e.g. "JFK Airport".
+        - name: borough
+          label: Borough
+          description: NYC borough (Manhattan, Queens, Brooklyn, Bronx, Staten Island, EWR).
+
+  metrics:
+    - name: revenue
+      description: Total passenger spend - the single governed revenue definition.
+      ai_context: Defined as SUM(total_amount) over cleaned trips. Never use fare_amount alone for revenue.
+      expression:
+        dialects:
+          - dialect: sql
+            expression: SUM(total_amount)
+    - name: trip_count
+      description: Number of cleaned yellow-taxi trips.
+      expression:
+        dialects:
+          - dialect: sql
+            expression: COUNT(*)
+    - name: tip_rate
+      description: Card tips as a share of metered fares.
+      ai_context: SUM(tip_amount)/SUM(fare_amount). Cash tips are not recorded, so this understates true tipping.
+      expression:
+        dialects:
+          - dialect: sql
+            expression: SUM(tip_amount) / NULLIF(SUM(fare_amount), 0)
+    - name: complaint_count
+      description: Number of passenger complaints filed.
+      expression:
+        dialects:
+          - dialect: sql
+            expression: COUNT(*)
+    - name: revenue_per_trip
+      description: Average passenger spend per trip.
+      expression:
+        dialects:
+          - dialect: sql
+            expression: SUM(total_amount) / NULLIF(COUNT(*), 0)
+    - name: refunds_paid
+      description: Total complaint refunds paid out in USD.
+      expression:
+        dialects:
+          - dialect: sql
+            expression: SUM(refund_amount)
+
+  relationships:
+    - name: trips_to_zones
+      from: trips
+      to: zones
+      from_columns: [pickup_zone_id]
+      to_columns: [location_id]
+    - name: complaints_to_zones
+      from: complaints
+      to: zones
+      from_columns: [zone_id]
+      to_columns: [location_id]
+    - name: daily_metrics_to_zones
+      from: daily_zone_metrics
+      to: zones
+      from_columns: [zone_id]
+      to_columns: [location_id]

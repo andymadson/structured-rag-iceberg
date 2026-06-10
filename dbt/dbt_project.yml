@@ -1,0 +1,19 @@
+name: nyc_taxi_context
+version: "1.0.0"
+profile: structured_rag
+
+model-paths: ["models"]
+target-path: "target"
+clean-targets: ["target", "dbt_packages"]
+
+flags:
+  send_anonymous_usage_stats: false
+
+models:
+  nyc_taxi_context:
+    staging:
+      +materialized: view
+    marts:
+      +materialized: table
+    semantic:
+      +materialized: table

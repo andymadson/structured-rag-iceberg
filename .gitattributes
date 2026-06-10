@@ -1,0 +1,6 @@
+# Force LF everywhere so scripts mounted into Linux containers work
+# regardless of whether the repo was cloned on Windows or macOS.
+* text=auto eol=lf
+*.png binary
+*.gif binary
+*.jpg binary

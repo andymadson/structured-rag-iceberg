@@ -1,0 +1,11 @@
+# Python 3.10 - 3.12
+# dbt-metricflow exact-pins metricflow==0.211.0 itself; do NOT pin metricflow here.
+dbt-metricflow[dbt-duckdb]==0.13.0
+dbt-core==1.11.11
+dbt-duckdb==1.10.1
+duckdb==1.5.3
+PyYAML==6.0.3
+# s3fs is required: Nessie's Iceberg REST vends py-io-impl=FsspecFileIO to
+# PyIceberg clients (table-level config overrides the client property)
+pyiceberg[pyarrow,s3fs]==0.11.1
+requests==2.32.3

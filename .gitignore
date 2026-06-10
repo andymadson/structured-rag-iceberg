@@ -1,0 +1,29 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+
+# dbt
+dbt/target/
+dbt/logs/
+dbt/.user.yml
+logs/
+
+# DuckDB build artifacts (rebuilt by `python demo.py transform`)
+*.duckdb
+*.duckdb.wal
+
+# Spice runtime state
+.spice/
+spice/data/
+
+# local env
+.env
+
+# cached source downloads (re-fetched by scripts/seed_lakehouse.py)
+data/
+
+# OS noise
+.DS_Store
+Thumbs.db

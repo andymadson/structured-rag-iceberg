@@ -1,0 +1,21 @@
+version: 2
+
+sources:
+  - name: raw
+    description: >
+      Raw Iceberg tables in the Nessie catalog (namespace `raw`), read through
+      DuckDB's attached Iceberg REST catalog as `lake.raw.*`.
+    database: lake
+    schema: raw
+    tables:
+      - name: yellow_trips
+        description: >
+          NYC TLC yellow taxi trips for January 2024 (real public data,
+          ~2.96M rows). One row per completed trip as reported by the meter.
+      - name: taxi_zones
+        description: Official TLC taxi zone lookup (265 zones).
+      - name: complaints
+        description: >
+          SYNTHETIC passenger complaints generated for this demo (the public
+          trip data has no free text). One row per complaint, with free-text
+          `complaint_text` used for hybrid (vector + BM25) retrieval.

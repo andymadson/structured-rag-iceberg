@@ -1,0 +1,32 @@
+# Local DuckDB target that ATTACHes the Nessie Iceberg REST catalog (read-only).
+# dbt builds marts in ./warehouse.duckdb; scripts/publish_marts.py then writes
+# them back to Iceberg. Ports/credentials follow .env via environment variables
+# (demo.py exports them before invoking dbt/mf).
+structured_rag:
+  target: dev
+  outputs:
+    dev:
+      type: duckdb
+      path: warehouse.duckdb
+      threads: 1
+      extensions:
+        - httpfs
+        - iceberg
+      secrets:
+        - type: s3
+          key_id: "{{ env_var('MINIO_ROOT_USER', 'minioadmin') }}"
+          secret: "{{ env_var('MINIO_ROOT_PASSWORD', 'minioadmin') }}"
+          endpoint: "localhost:{{ env_var('MINIO_API_PORT', '9000') }}"   # scheme-less!
+          url_style: path
+          use_ssl: false
+          region: us-east-1
+      attach:
+        - path: warehouse               # the Nessie warehouse NAME, not an s3:// URI
+          alias: lake
+          type: iceberg
+          read_only: true
+          options:
+            # scheme is REQUIRED here (unlike the s3 secret endpoint above)
+            endpoint: "http://localhost:{{ env_var('NESSIE_PORT', '19120') }}/iceberg"
+            authorization_type: none    # Nessie runs with auth disabled in this demo
+            access_delegation_mode: none

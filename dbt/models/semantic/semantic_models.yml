@@ -1,0 +1,128 @@
+version: 2
+
+semantic_models:
+  - name: trips
+    description: Yellow taxi trips at the individual trip grain.
+    model: ref('fct_trips')
+    defaults:
+      agg_time_dimension: pickup_date
+    entities:
+      - name: trip
+        type: primary
+        expr: pickup_at || '-' || pickup_zone_id || '-' || dropoff_zone_id || '-' || total_amount
+      - name: pickup_zone
+        type: foreign
+        expr: pickup_zone_id
+    dimensions:
+      - name: pickup_date
+        type: time
+        type_params:
+          time_granularity: day
+      - name: pickup_borough
+        type: categorical
+      - name: payment_method
+        type: categorical
+    measures:
+      - name: trip_count
+        description: Count of cleaned trips.
+        agg: count
+        expr: "1"
+      - name: revenue
+        description: Sum of total_amount - the governed revenue definition.
+        agg: sum
+        expr: total_amount
+      - name: total_tips
+        agg: sum
+        expr: tip_amount
+        create_metric: true
+      - name: total_fares
+        agg: sum
+        expr: fare_amount
+        create_metric: true
+      - name: total_distance_miles
+        agg: sum
+        expr: trip_distance
+
+  - name: complaints
+    description: Passenger complaints (synthetic) at the complaint grain.
+    model: ref('fct_complaints')
+    defaults:
+      agg_time_dimension: created_date
+    entities:
+      - name: complaint
+        type: primary
+        expr: complaint_id
+      - name: complaint_zone
+        type: foreign
+        expr: zone_id
+    dimensions:
+      - name: created_date
+        type: time
+        type_params:
+          time_granularity: day
+      - name: category
+        type: categorical
+      - name: borough
+        type: categorical
+      - name: status
+        type: categorical
+    measures:
+      - name: complaint_count
+        agg: count
+        expr: "1"
+      - name: refunds_paid
+        agg: sum
+        expr: refund_amount
+
+metrics:
+  - name: trip_count
+    label: Trip count
+    description: Number of cleaned yellow-taxi trips.
+    type: simple
+    type_params:
+      measure:
+        name: trip_count
+
+  - name: revenue
+    label: Revenue
+    description: Total passenger spend (sum of total_amount) - the single governed revenue definition.
+    type: simple
+    type_params:
+      measure:
+        name: revenue
+
+  - name: tip_rate
+    label: Tip rate
+    description: Card tips as a share of metered fares (sum tips / sum fares).
+    type: ratio
+    type_params:
+      numerator:
+        name: total_tips
+      denominator:
+        name: total_fares
+
+  - name: complaint_count
+    label: Complaint count
+    description: Number of passenger complaints filed.
+    type: simple
+    type_params:
+      measure:
+        name: complaint_count
+
+  - name: refunds_paid
+    label: Refunds paid
+    description: Total refunds paid out to passengers (USD).
+    type: simple
+    type_params:
+      measure:
+        name: refunds_paid
+
+  - name: revenue_per_trip
+    label: Revenue per trip
+    description: Average passenger spend per trip (revenue / trip_count).
+    type: derived
+    type_params:
+      expr: revenue / trip_count
+      metrics:
+        - name: revenue
+        - name: trip_count

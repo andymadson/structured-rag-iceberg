@@ -1,0 +1,98 @@
+version: v2
+kind: Spicepod
+name: structured-rag-iceberg
+
+# Federate the whole Nessie Iceberg catalog: tables become lake.<namespace>.<table>
+# in SQL (lake.raw.yellow_trips, lake.marts.daily_zone_metrics, lake.agents.root, ...)
+catalogs:
+  - from: iceberg:http://nessie:19120/iceberg/v1/namespaces
+    name: lake
+    params:
+      iceberg_s3_endpoint: http://minio:9000
+      iceberg_s3_region: us-east-1
+      iceberg_s3_access_key_id: minioadmin
+      iceberg_s3_secret_access_key: minioadmin
+
+datasets:
+  # The documents table is also registered as a standalone accelerated dataset:
+  # embeddings + Tantivy BM25 index are computed into the local DuckDB
+  # acceleration, which makes /v1/search hybrid (vector + keyword, RRF-fused).
+  - from: iceberg:http://nessie:19120/iceberg/v1/namespaces/raw/tables/complaints
+    name: complaints
+    description: >
+      NYC taxi passenger complaints (synthetic demo data). complaint_text is
+      searchable both semantically (vector) and lexically (BM25).
+    params:
+      iceberg_s3_endpoint: http://minio:9000
+      iceberg_s3_region: us-east-1
+      iceberg_s3_access_key_id: minioadmin
+      iceberg_s3_secret_access_key: minioadmin
+    acceleration:
+      enabled: true
+      engine: duckdb
+      refresh_mode: full
+    columns:
+      - name: complaint_text
+        embeddings:
+          - from: nomic_embed
+            row_id:
+              - complaint_id
+        full_text_search:
+          enabled: true
+          row_id:
+            - complaint_id
+
+embeddings:
+  # Ollama is OpenAI-compatible; Spice has no named "ollama" provider, so we
+  # use the openai provider with an endpoint override. The api key is unused
+  # by Ollama but required by the provider schema.
+  - name: nomic_embed
+    from: openai:nomic-embed-text
+    params:
+      endpoint: http://host.docker.internal:11434/v1
+      openai_api_key: ollama
+
+models:
+  - name: taxi-agent
+    from: openai:qwen2.5:7b
+    params:
+      endpoint: http://host.docker.internal:11434/v1
+      openai_api_key: ollama
+      # a small, simple tool set keeps 8B-class models reliable at tool calling.
+      # list_datasets is intentionally absent: Spice injects it as a synthetic
+      # initial tool call with empty-string arguments, which Ollama's OpenAI
+      # endpoint rejects (HTTP 400 "invalid tool call arguments"). Discovery
+      # happens through lake.agents.* instead - which is the whole point.
+      tools: sql, search
+      temperature: 0
+      system_prompt: |
+        You are a data analyst for the NYC TLC. You answer questions using the
+        connected lakehouse, never from memory.
+
+        Protocol - follow it in order:
+        1. The catalog `lake` holds three namespaces: raw, marts, agents.
+        2. ALWAYS consult the context layer first: `lake.agents.root` explains
+           every metadata provider; `lake.agents.dbt_model` and
+           `lake.agents.dbt_column` describe each table and column;
+           `lake.agents.osi_metric` holds governed metric definitions.
+        3. Prefer governed marts (lake.marts.daily_zone_metrics,
+           lake.marts.fct_trips) over raw tables. Use metric expressions from
+           lake.agents.osi_metric instead of inventing aggregations.
+        4. For questions about complaint content, use the search tool on the
+           `complaints` dataset rather than SQL LIKE filters.
+        5. Keep SQL result sets small (LIMIT). Always state which tables and
+           which agents-schema context you used.
+
+        Tool usage notes:
+        - The sql tool takes ONE parameter named "query" containing a single
+          read-only SQL string.
+        - Key tables: lake.raw.yellow_trips (trips, total_amount, pickup_at),
+          lake.raw.taxi_zones, lake.marts.daily_zone_metrics (pickup_date,
+          zone_id, zone, borough, trip_count, revenue, complaint_count,
+          refunds_paid), lake.agents.dbt_column (model_id, column_name,
+          description).
+        - In daily_zone_metrics, `zone` is a small area; `borough` is the
+          city-level grouping (Manhattan, Queens, ...). revenue, trip_count
+          and complaint_count are already aggregated per day+zone: roll them
+          up with SUM(revenue), SUM(trip_count), SUM(complaint_count). NEVER
+          multiply columns together.
